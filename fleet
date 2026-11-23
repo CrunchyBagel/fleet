@@ -570,7 +570,8 @@ host_fetch() {
   # Partial output from a killed ssh, or a login banner, must not poison the
   # merged array: anything that is not a JSON array counts as the host being down.
   if [ -z "$reason" ] && jq -e 'type=="array" or type=="object"' "$f" >/dev/null 2>&1; then
-    jq -c . "$f" > "$dir/$h.json.tmp" && mv "$dir/$h.json.tmp" "$dir/$h.json"
+    local tmp; tmp=$(mktemp "$dir/$h.json.XXXXXX")
+    jq -c . "$f" > "$tmp" && mv "$tmp" "$dir/$h.json"; rm -f "$tmp"
   else
     printf '%s' "${reason:-no JSON back (fleet doctor $h)}" > "$dir/$h.down"; echo "$empty" > "$dir/$h.json"
   fi
@@ -3376,6 +3377,8 @@ cmd_hook() {
   # While `fleet move` waits for a handoff note (move_ask), keep the whole
   # reply too: said is clipped to one line of 800, too little for a note.
   local full=false; [ -e "$FLEET_STATE/$session.handoff-pending" ] && full=true
+  # A unique temp file: hooks for parallel tool calls run at the same time.
+  local tmp; tmp=$(mktemp "$f.XXXXXX" 2>/dev/null) || return 0   # a hook must exit 0
   printf '%s' "$input" | jq -c --arg state "$state" --argjson ts "$(date +%s)" --argjson old "$old" --argjson full "$full" '
     def clip($n): gsub("\\*\\*|`"; "") | gsub("[\\p{Cc}]"; " ") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | if length > $n then .[:$n] + "…" else . end;   # plain text: no bold, code marks or control characters (terminal escapes)
     # A prompt that is a tag is Claude Code talking to itself (a task
@@ -3408,9 +3411,9 @@ cmd_hook() {
     | if $full and $state == "done"
       then .handoff = ($in.last_assistant_message // "" | if type == "string" then . else "" end
                        | gsub("\r"; "") | gsub("[\\x01-\\x08\\x0b-\\x1f\\x7f]"; "") | .[:20000])
-      else . end' > "$f.tmp" 2>/dev/null \
-    && mv "$f.tmp" "$f"
-  rm -f "$f.tmp"
+      else . end' > "$tmp" 2>/dev/null \
+    && mv "$tmp" "$f"
+  rm -f "$tmp"
 }
 
 cmd_statusline() {
@@ -3426,6 +3429,9 @@ cmd_statusline() {
   session=$(tmux display-message -p '#S' 2>/dev/null || echo detached)
   mkdir -p "$FLEET_STATE"
   f="$FLEET_STATE/$session.stats.json"
+  local tmp
+  # No temp file = no snapshot this time; the line below must still be drawn.
+  if tmp=$(mktemp "$f.XXXXXX" 2>/dev/null); then
   printf '%s' "$input" | jq -c --argjson ts "$(date +%s)" '
     { ts: $ts,
       model: (.model.display_name // .model.id // ""),
@@ -3435,8 +3441,9 @@ cmd_statusline() {
       limit_5h: ((.rate_limits.five_hour.used_percentage // -1) | floor),
       limit_5h_reset: (.rate_limits.five_hour.resets_at // 0),
       limit_7d: ((.rate_limits.seven_day.used_percentage // -1) | floor),
-      limit_7d_reset: (.rate_limits.seven_day.resets_at // 0) }' > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"
-  rm -f "$f.tmp"
+      limit_7d_reset: (.rate_limits.seven_day.resets_at // 0) }' > "$tmp" 2>/dev/null && mv "$tmp" "$f"
+  rm -f "$tmp"
+  fi
   if [ "${1:-}" = "--" ] && [ $# -gt 1 ]; then
     shift; printf '%s' "$input" | sh -c "$*"
     return 0
