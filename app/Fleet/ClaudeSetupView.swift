@@ -303,6 +303,15 @@ struct ClaudeInspector: View {
                     }
                     .padding(8).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
                 }
+                if let offer = model.reloadOffer, offer.item == item.id, !model.claudeActionRunning {
+                    let on = offer.hosts.joined(separator: ", ")
+                    Button(offer.mcp.map { "Reconnect \($0) in the Sessions on \(on)" } ?? "Reload Plugins in the Sessions on \(on)") {
+                        model.reload(nil, hosts: offer.hosts, mcp: offer.mcp)
+                        model.reloadOffer = nil
+                    }
+                    .controlSize(.small)
+                    .help("Running agents load the change between turns; fleet skips one that is working and says so")
+                }
             }
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)

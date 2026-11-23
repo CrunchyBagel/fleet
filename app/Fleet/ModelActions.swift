@@ -111,6 +111,29 @@ extension FleetModel {
             refresh()
         }
     }
+    /// `fleet reload`: /reload-plugins, or `/mcp reconnect <mcp>`, typed into
+    /// the agent between turns (Claude Code refuses /reload-plugins over
+    /// Remote Control, so the Claude apps cannot). `s` nil = every fleet
+    /// session on `hosts`. A FAIL goes to the banner; otherwise what fleet
+    /// said (done, or skipped because the agent was busy) is a note there.
+    func reload(_ s: Session?, hosts: [String] = [], mcp: String? = nil) {
+        guard s != nil || !hosts.isEmpty else { return }    // never every Mac by accident
+        let id = s?.id
+        actionError = nil; actionNote = nil
+        if let id, let s { busy[id] = (mcp == nil ? "Reloading plugins in " : "Reconnecting MCP servers in ") + "\(s.title)…" }
+        Task {
+            do {
+                let out = try await FleetCLI.reload(host: s?.host ?? "", session: s?.session, hosts: hosts, mcp: mcp)
+                let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                let fails = lines.filter { $0.hasPrefix("FAIL") }
+                let said = lines.filter { $0.hasPrefix("ok") || $0.hasPrefix("·") }
+                    .map { $0.drop(while: { $0 != " " }).trimmingCharacters(in: .whitespaces) }
+                if !fails.isEmpty { actionError = (fails + said).joined(separator: "\n") }
+                else { actionNote = said.isEmpty ? "No fleet sessions to reload" : said.joined(separator: "\n") }
+            } catch { actionError = "reload: \(Self.reason(error))" }
+            if let id { busy[id] = nil }
+        }
+    }
     /// Which Macs can take a session; the Move menus show the answer.
     func loadMoveTargets(_ s: Session) {
         let id = s.id
@@ -223,7 +246,7 @@ extension FleetModel {
     }
 
     func claudeCopy(_ item: ClaudeItem, from: String, to: [String]) {
-        claudeRun("claude copy", item) { p in try await FleetCLI.claudeCopy(kind: item.kind, name: item.name, from: from, to: to, progress: p) }
+        claudeRun("claude copy", item, reloadOn: to) { p in try await FleetCLI.claudeCopy(kind: item.kind, name: item.name, from: from, to: to, progress: p) }
     }
     /// Make an MCP server run the same way everywhere by the plugin that
     /// provides it: install the plugin on every Mac without it (from a Mac
@@ -232,20 +255,26 @@ extension FleetModel {
         guard let plugin = item.providingPlugin, let from = hosts.first(where: { item.cell($0)?.plugin != nil }) else { return }
         let lacking = hosts.filter { item.cell($0)?.plugin == nil }
         let standalone = hosts.filter { item.cell($0) != nil && item.cell($0)?.plugin == nil }
-        claudeRun("claude copy", item) { p in
+        claudeRun("claude copy", item, reloadOn: lacking + standalone, plugin: true) { p in
             if !lacking.isEmpty { try await FleetCLI.claudeCopy(kind: "plugin", name: plugin, from: from, to: lacking, progress: p) }
             for h in standalone { try await FleetCLI.claudeRemove(kind: "mcp", name: item.name, host: h, progress: p) }
         }
     }
     func claudeRemove(_ item: ClaudeItem, from host: String) {
-        claudeRun("claude rm", item) { p in try await FleetCLI.claudeRemove(kind: item.kind, name: item.name, host: host, progress: p) }
+        claudeRun("claude rm", item, reloadOn: item.kind == "mcp" ? [] : [host]) { p in try await FleetCLI.claudeRemove(kind: item.kind, name: item.name, host: host, progress: p) }
     }
     /// One copy or remove at a time. Its lines stream into the status line;
     /// a failure also goes to the banner, as the FAIL line when there is one,
     /// else fleet's own message (stderr); the matrix reloads either way.
-    private func claudeRun(_ what: String, _ item: ClaudeItem, _ op: @escaping (@escaping @Sendable (String) -> Void) async throws -> Void) {
+    /// A plugin, marketplace or MCP server that changed on `reloadOn` is
+    /// then offered for loading into the sessions running there (ReloadOffer):
+    /// plugins by /reload-plugins (`plugin`: an MCP server's plugin), an MCP
+    /// entry by reconnecting it.
+    private func claudeRun(_ what: String, _ item: ClaudeItem, reloadOn: [String] = [], plugin: Bool = false,
+                           _ op: @escaping (@escaping @Sendable (String) -> Void) async throws -> Void) {
         guard !claudeActionRunning else { return }
         actionError = nil
+        reloadOffer = nil
         claudeActionRunning = true
         claudeAction = ""
         claudeActionItem = item.id
@@ -256,6 +285,9 @@ extension FleetModel {
                         let soFar = self.claudeAction ?? ""
                         self.claudeAction = soFar.isEmpty ? line : soFar + "\n" + line
                     }
+                }
+                if !reloadOn.isEmpty, ["plugin", "marketplace", "mcp"].contains(item.kind) {
+                    reloadOffer = ReloadOffer(item: item.id, hosts: reloadOn, mcp: item.kind == "mcp" && !plugin ? item.name : nil)
                 }
             } catch {
                 await Task.yield()                          // let the last streamed lines land first

@@ -15,6 +15,7 @@ final class MobileModel: ObservableObject {
     @Published var projects: [String: [ProjectEntry]] = [:]
     @Published var lastRefresh: Date?
     @Published var error: String?
+    @Published var note: String?                            // an action's outcome worth reading (reload), not an error
     @Published var busy: String?
     @Published var icons: [String: UIImage] = [:]          // Session.projectKey -> its app icon, kept while the app runs
     private var iconAsked: Set<String> = []                // "projectKey host": each host is asked once per project
@@ -172,6 +173,28 @@ final class MobileModel: ObservableObject {
             }
             await refresh(host: s.host)
         } catch { self.error = "rename: \(error.localizedDescription)" }
+    }
+
+    /// `fleet reload --local` on the host: /reload-plugins, or with `mcp`
+    /// `/mcp reconnect all`, typed into the agent between turns (Claude Code
+    /// refuses /reload-plugins over Remote Control, so the Claude app can
+    /// not). `s` nil = every fleet session on `host`. A FAIL goes to the
+    /// banner as an error; otherwise what fleet did or skipped, as a note.
+    func reload(_ s: Session?, host: String, mcp: Bool) async {
+        busy = (mcp ? "Reconnecting MCP servers" : "Reloading plugins") + (s.map { " in \($0.title)…" } ?? " on \(host)…")
+        defer { busy = nil }
+        error = nil; note = nil
+        var args = ["reload", "--local"] + (mcp ? ["--mcp", "all"] : [])
+        args += s.map { [$0.session] } ?? ["--all"]
+        do {
+            let out = try await ssh().fleet(on: host, args, tolerate: true, timeout: .seconds(30))
+            let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let fails = lines.filter { $0.hasPrefix("FAIL") }
+            let said = lines.filter { $0.hasPrefix("ok") || $0.hasPrefix("·") }
+                .map { $0.drop(while: { $0 != " " }).trimmingCharacters(in: .whitespaces) }
+            if !fails.isEmpty { self.error = (fails + said).joined(separator: "\n") }
+            else { note = said.isEmpty ? "No fleet sessions to reload" : said.joined(separator: "\n") }
+        } catch { self.error = "reload: \(error.localizedDescription)" }
     }
 
     func endSession(_ s: Session) async {

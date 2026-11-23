@@ -119,6 +119,10 @@ struct SessionDetailView: View {
             if !s.worktree {   // a worktree session's name is its worktree's
                 Button { newName = s.name == "main" ? "" : s.name; renaming = true } label: { ActionTile(title: "Rename", system: "pencil", tint: .blue) }
             }
+            Menu {
+                Button { Task { await model.reload(s, host: s.host, mcp: false) } } label: { Label("Reload Plugins", systemImage: "arrow.clockwise") }
+                Button { Task { await model.reload(s, host: s.host, mcp: true) } } label: { Label("Reconnect MCP Servers", systemImage: "point.3.connected.trianglepath.dotted") }
+            } label: { ActionTile(title: "Reload", system: "arrow.clockwise", tint: .teal) }
             Button { ending = s } label: { ActionTile(title: "End", system: "xmark.octagon", tint: .red) }
         }
         .buttonStyle(.plain)   // several buttons in one row: each takes only its own taps

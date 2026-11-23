@@ -61,6 +61,8 @@ final class FleetModel: ObservableObject {
     private var iconAsked: Set<String> = []                    // "projectKey host": each host is asked once per project
     @Published var lastError: String?               // from polling; clears itself on the next good refresh
     @Published var actionError: String?             // from a button; stays until dismissed or the next action
+    @Published var actionNote: String?              // a button's outcome worth reading (reload), not an error
+    @Published var reloadOffer: ReloadOffer?        // after a Claude Setup change: load it in running sessions
     @Published var busy: [String: String] = [:]      // session id -> what fleet is doing for it right now
     @Published var hostBusy: [String: String] = [:]  // host -> what fleet is doing there (install)
     @Published var screenSharingTest: String?        // host whose connection is being tested before Screen Sharing opens
@@ -315,4 +317,12 @@ final class FleetModel: ObservableObject {
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: s.id, content: c, trigger: nil))
         }
     }
+}
+
+/// After Claude Setup changed a plugin, marketplace or MCP server on some
+/// Macs: the inspector offers to load it into the sessions running there.
+struct ReloadOffer: Equatable {
+    let item: String          // ClaudeItem.id it belongs to
+    let hosts: [String]
+    let mcp: String?          // nil = /reload-plugins, else /mcp reconnect <it>
 }

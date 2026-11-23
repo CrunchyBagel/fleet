@@ -241,6 +241,16 @@ struct FleetCLI {
     static func rename(host: String, session: String, to name: String) async throws -> String {
         try await run(["rename", host, session, name])
     }
+    /// `fleet reload [--mcp <server>] <host> <session>`, or with no session
+    /// `fleet reload [--mcp <server>] --all <hosts...>` (every fleet session
+    /// on them): /reload-plugins, or `/mcp reconnect <server>`, typed into
+    /// each agent between turns. Returns fleet's ok/·/FAIL lines; exit 1 (a
+    /// FAIL) is tolerated, the lines say why.
+    static func reload(host: String, session: String?, hosts: [String] = [], mcp: String?) async throws -> String {
+        let what = mcp.map { ["--mcp", $0] } ?? []
+        if let session { return try await run(["reload"] + what + [host, session], tolerate: true) }
+        return try await run(["reload"] + what + ["--all"] + hosts, tolerate: true, timeout: pollTimeout)
+    }
     /// `fleet move --targets <host> <session> --json`.
     static func moveTargets(host: String, session: String) async throws -> MoveTargets {
         try await decode(MoveTargets.self, from: run(["move", "--targets", host, session, "--json"], timeout: pollTimeout))

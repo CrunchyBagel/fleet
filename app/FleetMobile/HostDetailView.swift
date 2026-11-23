@@ -47,6 +47,12 @@ struct HostDetailView: View {
                             .contextMenu { SessionMenu(session: s, ending: $ending) }
                     }
                     Button { showNew = true } label: { Label("New session", systemImage: "plus.circle.fill").font(.subheadline.weight(.medium)) }
+                    if !model.sessions(on: host).isEmpty {
+                        Menu {
+                            Button { Task { await model.reload(nil, host: host, mcp: false) } } label: { Label("Reload Plugins", systemImage: "arrow.clockwise") }
+                            Button { Task { await model.reload(nil, host: host, mcp: true) } } label: { Label("Reconnect MCP Servers", systemImage: "point.3.connected.trianglepath.dotted") }
+                        } label: { Label("Reload all sessions", systemImage: "arrow.clockwise").font(.subheadline.weight(.medium)) }
+                    }
                 }
                 doctorSection
             }

@@ -52,6 +52,10 @@ struct FleetApp: App {
                     .disabled(model.selectedSession == nil)
                 Button("Rename…") { model.renaming = model.selectedSession }
                     .disabled(model.selectedSession == nil || model.selectedSession?.worktree == true)
+                Button("Reload Plugins") { model.reload(model.selectedSession) }
+                    .disabled(model.selectedSession == nil)
+                Button("Reconnect MCP Servers") { model.reload(model.selectedSession, mcp: "all") }
+                    .disabled(model.selectedSession == nil)
                 Button("End Session…") { model.confirmEnd = model.selectedSession }
                     .disabled(model.selectedSession == nil)
                 Divider()

@@ -126,7 +126,7 @@ whoever runs it.
   fast-forwarding, opening) as dim lines; the app streams those into the
   session view while the button is busy.
 - Commands: `ls` (default), `attach|a`, `open|o`, `new|n`, `projects|p`,
-  `models`, `history`, `icon`, `claude`, `shell`, `kill|stop`, `rename`, `move|mv`, `reap`, `hosts`, `keys`, `doctor`, `install|update`, `status`, `hook`.
+  `models`, `history`, `icon`, `claude`, `shell`, `kill|stop`, `rename`, `reload`, `move|mv`, `reap`, `hosts`, `keys`, `doctor`, `install|update`, `status`, `hook`.
   `icon [host] <project>` (`icon_local` there) = the project's app icon as
   a base64 120px full-bleed PNG, exit 1 when none: `icon_find` picks the
   `.icon` or `.appiconset` named after the project, else AppIcon, else any,
@@ -201,6 +201,16 @@ whoever runs it.
   otherwise it says to do that by hand (the apps put that line in the
   banner). Worktree sessions are refused (status derives their session from
   the worktree's name), as are a live move and a name already taken.
+  `reload [--mcp <server|all>] <host> <session>` / `reload [--mcp …]
+  --all [host...]` (`reload --local [--mcp …] <session>...|--all` on the
+  host) types `/reload-plugins`, or `/mcp reconnect <server|all>`, into a
+  session's agent or every fleet session on those Macs (default all; a
+  Mac Tailscale calls offline is skipped). Claude Code refuses
+  `/reload-plugins` over Remote Control, so the Claude apps cannot. It
+  shares rename's check (`type_between_turns`: typed only when the pane
+  runs an agent that is not running and not blocked on anything but
+  `idle_prompt`; otherwise a `·` line says it was skipped, never queued);
+  ok/·/FAIL lines, exit 1 on a FAIL. `--mcp` names are `valid_mcp_name`.
   Claude Code's `~/.claude/sessions/<pid>.json` keeps the tmux name it
   started under, so `claude_session_id` matches it on the session's panes
   (`:@window.%pane`) and on the name only when tmux lists none.
@@ -502,6 +512,16 @@ whoever runs it.
   for worktree sessions) is an alert with a name field, then `fleet rename`;
   the selection follows the new id. The iOS session screen has Rename too
   (`rename --local` on the host, then back to the overview).
+  Reload Plugins / Reconnect MCP Servers (`fleet reload`, `--mcp all`) are
+  in a session's context menu and the Session menu, "… in All Sessions"
+  in a machine's; after a Claude Setup copy or remove of a plugin,
+  marketplace or MCP entry the inspector offers to load it into the
+  sessions on the Macs it changed (`ReloadOffer`; an MCP entry is
+  reconnected by name). Outcomes that are not failures (done, skipped
+  because busy) go to the bottom bar as `actionNote`, secondary text.
+  iOS: a Reload tile on the session screen and in its context menu, and
+  "Reload all sessions" on the machine screen (`reload --local`), with
+  `note` in the banner.
   A session's Move menu (and "Move To" in its context menu) lists `fleet
   move --targets` for it, loaded when its screen shows and when its
   movability changes; it stays enabled (only not while busy) and, when

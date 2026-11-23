@@ -251,12 +251,16 @@ struct ProjectIcon: View {
 
 /// Long-press menu on a session row.
 struct SessionMenu: View {
+    @EnvironmentObject var model: MobileModel
     @Environment(\.openURL) private var openURL
     let session: Session
     @Binding var ending: Session?
     var body: some View {
         if let u = session.claudeURL { Button { openURL(u) } label: { Label("Open in Claude", systemImage: "bubble.left.and.text.bubble.right") } }
         if let gh = session.githubURL { Button { openURL(gh) } label: { Label("Open on GitHub", systemImage: "link") } }
+        Divider()
+        Button { Task { await model.reload(session, host: session.host, mcp: false) } } label: { Label("Reload Plugins", systemImage: "arrow.clockwise") }
+        Button { Task { await model.reload(session, host: session.host, mcp: true) } } label: { Label("Reconnect MCP Servers", systemImage: "point.3.connected.trianglepath.dotted") }
         Divider()
         Button(role: .destructive) { ending = session } label: { Label("End Session…", systemImage: "xmark.octagon") }
     }
@@ -299,6 +303,13 @@ struct Banner: View {
                     Spacer(minLength: 0)
                     Button { model.error = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
                 }
+            } else if let n = model.note {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
+                    Text(n).font(.callout)
+                    Spacer(minLength: 0)
+                    Button { model.note = nil } label: { Image(systemName: "xmark.circle.fill") }.foregroundStyle(.secondary)
+                }
             }
         }
         .padding(12)
@@ -306,8 +317,8 @@ struct Banner: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
         .padding()
-        .opacity(model.busy == nil && model.error == nil ? 0 : 1)
-        .allowsHitTesting(model.busy != nil || model.error != nil)
-        .animation(.easeInOut(duration: 0.2), value: model.busy == nil && model.error == nil)
+        .opacity(model.busy == nil && model.error == nil && model.note == nil ? 0 : 1)
+        .allowsHitTesting(model.busy != nil || model.error != nil || model.note != nil)
+        .animation(.easeInOut(duration: 0.2), value: model.busy == nil && model.error == nil && model.note == nil)
     }
 }

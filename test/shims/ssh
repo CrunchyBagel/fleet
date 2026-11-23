@@ -12,4 +12,4 @@ case "$host" in
   fresh)   mkdir -p "${T:?}/freshhome"
            exec env -i HOME="$T/freshhome" PATH="$(cd "$(dirname "$0")" && pwd)/fresh:/usr/bin:/bin" /bin/zsh -c "$*" ;;
 esac
-exec env -i HOME="$FLEET_TEST_RHOME" PATH=/usr/bin:/bin FAKE_TMUX_SESSIONS="${FAKE_TMUX_SESSIONS:-}" SHIM_LOG="${SHIM_LOG:-/dev/null}" /bin/zsh -c "$*"
+exec env -i HOME="$FLEET_TEST_RHOME" PATH=/usr/bin:/bin FAKE_TMUX_SESSIONS="${FAKE_TMUX_SESSIONS:-}" FAKE_TMUX_COMMAND="${FAKE_TMUX_COMMAND:-}" SHIM_LOG="${SHIM_LOG:-/dev/null}" /bin/zsh -c "$*"

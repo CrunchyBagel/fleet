@@ -464,6 +464,42 @@ assert_contains "  ...so attach by name finds it"          "$(cat "$SHIM_LOG")" 
 assert_contains "  ...and kill by name ends it"            "$(cat "$SHIM_LOG")" "tmux kill-session -t plain-Third Party APIs"
 assert_contains "new --no-attach refuses an inexact project" "$(run new laptop plai --no-attach 2>&1)" "no project 'plai'"
 
+section "reload"
+run new --local plain rl1 >/dev/null
+RL="FAKE_TMUX_SESSIONS=plainR-main plain-main plain-rl1"
+printf '{"state":"done","ts":1}' > "$T/state/plain-rl1.json"
+: > "$SHIM_LOG"
+O=$(renv "$RL" FAKE_TMUX_COMMAND=claude -- reload laptop plain-rl1 2>&1)
+assert_contains "reload: plugins reloaded in a session between turns" "$O" "reloading plugins in plain-rl1 on laptop"
+assert_contains "  ...typed into its pane, matched exactly"  "$(cat "$SHIM_LOG")" "send-keys -t =plain-rl1: -l /reload-plugins"
+: > "$SHIM_LOG"
+O=$(renv "$RL" FAKE_TMUX_COMMAND=claude -- reload --mcp all laptop plain-rl1 2>&1)
+assert_contains "reload --mcp all: every MCP server reconnected" "$(cat "$SHIM_LOG")" "-l /mcp reconnect all"
+: > "$SHIM_LOG"
+renv "$RL" FAKE_TMUX_COMMAND=claude -- reload --mcp xcode laptop plain-rl1 >/dev/null 2>&1
+assert_contains "  ...or one by name"                     "$(cat "$SHIM_LOG")" "-l /mcp reconnect xcode"
+assert_contains "reload refuses a server name that is not one" "$(renv "$RL" -- reload --mcp 'x; rm' laptop plain-rl1 2>&1)" "not an MCP server name"
+printf '{"state":"running","ts":1}' > "$T/state/plain-rl1.json"
+: > "$SHIM_LOG"
+O=$(renv "$RL" FAKE_TMUX_COMMAND=claude -- reload --local plain-rl1 2>&1)
+assert_contains "while the agent works it is skipped"     "$O" "the agent is working; skipped"
+assert_lacks    "  ...nothing typed, nothing queued"      "$(cat "$SHIM_LOG")" "/reload-plugins"
+printf '{"state":"blocked","ts":1,"waiting_for":"permission_prompt","note":"allow?"}' > "$T/state/plain-rl1.json"
+assert_contains "  ...as while it waits on a real question" "$(renv "$RL" FAKE_TMUX_COMMAND=claude -- reload --local plain-rl1 2>&1)" "waiting on you; skipped"
+printf '{"state":"blocked","ts":1,"waiting_for":"idle_prompt"}' > "$T/state/plain-rl1.json"
+assert_contains "  ...but waiting for its next message is between turns" "$(renv "$RL" FAKE_TMUX_COMMAND=claude -- reload --local plain-rl1 2>&1)" "ok"
+assert_contains "no agent in the pane: nothing to reload" "$(renv "$RL" -- reload --local plain-rl1 2>&1)" "no agent running in it"
+assert_contains "reload refuses what fleet did not start" "$(renv "$RL" -- reload --local plain-nope 2>&1)" "not a fleet session"
+printf '%s\nplainR\n' "$T/rootR/plainR" > "$RH/.local/state/fleet/sessions/plainR-rl2"
+: > "$SHIM_LOG"
+O=$(renv FLEET_HOSTS="laptop studio dead" "FAKE_TMUX_SESSIONS=plainR-main plain-main plain-rl1 plainR-rl2" FAKE_TMUX_COMMAND=claude -- reload --all 2>&1) && rc=0 || rc=$?
+assert_contains "reload --all: every session here"        "$O" "reloading plugins in plain-rl1 on laptop"
+assert_contains "  ...and on the other Macs"              "$O" "reloading plugins in plainR-rl2 on studio"
+assert_contains "  ...a Mac that does not answer is a FAIL" "$O" "fleet reload failed on dead"
+assert_eq       "  ...and the exit status says so"        "$rc" "1"
+assert_contains "reload --all <host>: just that Mac"      "$(renv FLEET_HOSTS="laptop studio" "FAKE_TMUX_SESSIONS=plainR-rl2" FAKE_TMUX_COMMAND=claude -- reload --mcp all --all studio 2>&1)" "reconnecting MCP all in plainR-rl2 on studio"
+rm -f "$RH/.local/state/fleet/sessions/plainR-rl2" "$T/state/sessions/plain-rl1" "$T/state/plain-rl1.json"
+
 section "models"
 assert_eq "models --local without a catalog: unknown" "$(run models --local)" '{"default":"","models":[]}'
 mkdir -p "$T/home/.claude/cache/model-catalog"

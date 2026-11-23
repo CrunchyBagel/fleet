@@ -1110,23 +1110,106 @@ rename_local() {   # <session> <new name>
   done
   rm -f "$FLEET_STATE/$old.handoff-pending"
   printf 'renamed %s to %s\n' "$old" "$new"
-  case "$(pane_command "=$new:")" in
-    ""|sh|bash|zsh|fish|tmux) printf '%s  no agent in it: Claude Code starts under the new name next time fleet starts it%s\n' "$DIM" "$RESET"; return 0 ;;
+  local rc=0; type_between_turns "$new" "/rename $FLEET_SELF-$new" || rc=$?
+  case "$rc" in
+    0) printf '%s  Claude Code: %s%s\n' "$DIM" "$FLEET_SELF-$new" "$RESET" ;;
+    1) printf '%s  no agent in it: Claude Code starts under the new name next time fleet starts it%s\n' "$DIM" "$RESET" ;;
+    2) printf '%s  the agent is working, so its name in the Claude apps is unchanged; type /rename %s there%s\n' "$YELLOW" "$FLEET_SELF-$new" "$RESET" ;;
+    3) printf '%s  the agent is waiting on you, so its name in the Claude apps is unchanged; type /rename %s there%s\n' "$YELLOW" "$FLEET_SELF-$new" "$RESET" ;;
+    *) printf '%s  could not type into %s%s\n' "$YELLOW" "$new" "$RESET" ;;
   esac
-  case "$(jq -r "$WAITING_FOR"' "\(.state // "") \(waiting_for)"' "$FLEET_STATE/$new.json" 2>/dev/null || true)" in
-    "running "*)
-      printf '%s  the agent is working, so its name in the Claude apps is unchanged; type /rename %s there%s\n' "$YELLOW" "$FLEET_SELF-$new" "$RESET"
-      return 0 ;;
+}
+
+# Type one line (a slash command) into the agent in a session, only between
+# turns: while it works the text would queue as its next message, and while
+# it asks something it would be the answer. 0 typed, 1 no agent in the pane,
+# 2 working, 3 waiting on you, 4 tmux could not type.
+type_between_turns() {   # <session> <text>
+  local t="=$1:"
+  case "$(pane_command "$t")" in ""|sh|bash|zsh|fish|tmux) return 1 ;; esac
+  case "$(jq -r "$WAITING_FOR"' "\(.state // "") \(waiting_for)"' "$FLEET_STATE/$1.json" 2>/dev/null || true)" in
+    "running "*) return 2 ;;
     "blocked idle_prompt") ;;                   # its turn is over
-    "blocked "*)
-      printf '%s  the agent is waiting on you, so its name in the Claude apps is unchanged; type /rename %s there%s\n' "$YELLOW" "$FLEET_SELF-$new" "$RESET"
-      return 0 ;;
+    "blocked "*) return 3 ;;
   esac
-  tmux send-keys -t "=$new:" C-u 2>/dev/null || true
-  tmux send-keys -t "=$new:" -l "/rename $FLEET_SELF-$new" 2>/dev/null || { printf '%s  could not type into %s%s\n' "$YELLOW" "$new" "$RESET"; return 0; }
+  tmux send-keys -t "$t" C-u 2>/dev/null || true
+  tmux send-keys -t "$t" -l "$2" 2>/dev/null || return 4
   sleep 0.3                                   # as move_ask: an Enter sent with the text can read as part of a paste
-  tmux send-keys -t "=$new:" Enter 2>/dev/null || true
-  printf '%s  Claude Code: %s%s\n' "$DIM" "$FLEET_SELF-$new" "$RESET"
+  tmux send-keys -t "$t" Enter 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------- reload
+#
+# fleet reload [--mcp <server|all>] <host> <session>
+# fleet reload [--mcp <server|all>] --all [host...]
+# Types /reload-plugins (or, with --mcp, `/mcp reconnect <server|all>`) into
+# a session's agent, or into every fleet session on those Macs (default all
+# of them), so a running agent picks up a plugin, marketplace or MCP server
+# that changed (fleet claude copy) or gets a dropped server back. Claude
+# Code refuses /reload-plugins over Remote Control, so the Claude apps can
+# not do this themselves. Between turns only (type_between_turns); a session
+# that is working or waiting on you is skipped and said, never queued.
+cmd_reload() {
+  local mcp="" all=0 sel host session h on rc=0
+  if [ "${1:-}" = "--local" ]; then shift; reload_local "$@"; return 0; fi
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --mcp) [ $# -ge 2 ] || die "usage: fleet reload --mcp <server|all> ..."; mcp="$2"; shift 2 ;;
+      --all) all=1; shift ;;
+      *) break ;;
+    esac
+  done
+  valid_mcp_name "$mcp" || die "not an MCP server name: $mcp"
+  if [ "$all" = 1 ]; then
+    # shellcheck disable=SC2048,SC2086  # host names are valid_host words, split on purpose
+    for h in ${*:-$FLEET_HOSTS}; do
+      case " $FLEET_HOSTS " in *" $h "*) ;; *) fail "$h is not in the host list"; continue ;; esac
+      on=0; [ "$h" = "$FLEET_SELF" ] || tailscale_online "$h" || on=$?
+      if [ "$on" = 1 ]; then printf '  ·     %s is offline according to Tailscale\n' "$h"; continue; fi
+      # shellcheck disable=SC2016  # the single quotes are for the remote shell
+      run_on "$h" "fleet reload --local${mcp:+ --mcp $(shq "$mcp")} --all" || fail "fleet reload failed on $h" "fleet doctor $h; fleet update $h if it is older"
+    done
+    exit "$DOCTOR_RC"
+  fi
+  [ $# -ge 2 ] || die "usage: fleet reload [--mcp <server|all>] <host> <session> | --all [host...]"
+  sel=$(record_for "$1" "$2" "") || return 1
+  IFS=$'\t' read -r _ host _ _ _ session _ <<< "$sel"
+  # shellcheck disable=SC2016  # the single quotes are for the remote shell
+  run_on "$host" "fleet reload --local${mcp:+ --mcp $(shq "$mcp")} $(shq "$session")" || rc=$?
+  exit "$rc"
+}
+valid_mcp_name() { case "$1" in *[!A-Za-z0-9._@:-]*) return 1 ;; esac; }   # "" = no --mcp
+reload_local() {   # [--mcp <server|all>] <session>...|--all
+  local mcp="" what line s f rc
+  if [ "${1:-}" = "--mcp" ]; then
+    [ -n "${2:-}" ] || die "usage: fleet reload --local [--mcp <server|all>] <session>...|--all"
+    mcp="$2"; shift 2
+  fi
+  valid_mcp_name "$mcp" || die "not an MCP server name: $mcp"
+  if [ -n "$mcp" ]; then line="/mcp reconnect $mcp"; what="reconnecting MCP $mcp"
+  else line="/reload-plugins"; what="reloading plugins"; fi
+  if [ "${1:-}" = "--all" ]; then
+    set --
+    for f in "$FLEET_SESSIONS"/*; do
+      [ -e "$f" ] || continue
+      s="${f##*/}"; tmux has-session -t "=$s" 2>/dev/null && set -- "$@" "$s"
+    done
+    [ $# -gt 0 ] || { printf '  ·     no fleet sessions on %s\n' "$FLEET_SELF"; return 0; }
+  fi
+  [ $# -gt 0 ] || die "usage: fleet reload --local [--mcp <server|all>] <session>...|--all"
+  for s in "$@"; do
+    [ -e "$FLEET_SESSIONS/$s" ] || { fail "$s is not a fleet session on $FLEET_SELF"; continue; }
+    tmux has-session -t "=$s" 2>/dev/null || { fail "$s is not running on $FLEET_SELF"; continue; }
+    rc=0; type_between_turns "$s" "$line" || rc=$?
+    case "$rc" in
+      0) ok "$what in $s on $FLEET_SELF" ;;
+      1) printf '  ·     %s on %s: no agent running in it (one started later loads everything)\n' "$s" "$FLEET_SELF" ;;
+      2) printf '  ·     %s on %s: the agent is working; skipped (run %s there when it is done)\n' "$s" "$FLEET_SELF" "$line" ;;
+      3) printf '  ·     %s on %s: the agent is waiting on you; skipped (run %s there once answered)\n' "$s" "$FLEET_SELF" "$line" ;;
+      *) fail "could not type into $s on $FLEET_SELF" ;;
+    esac
+  done
+  exit "$DOCTOR_RC"
 }
 
 # ---------------------------------------------------------------- move
@@ -3471,6 +3554,9 @@ fleet - Claude Code agent worktrees across your Macs
                                   end a session: its tmux session and the agent in it (-y: no prompt)
   fleet rename <host> <session> <name>
                                   the session becomes <project>-<name>, here and in the Claude apps
+  fleet reload [--mcp <server|all>] <host> <session> | --all [host...]
+                                  /reload-plugins (or /mcp reconnect) in a session's agent, or in every
+                                  session on those Macs; only between turns
   fleet move [-y] [--no-attach] <host> <session> [target]
                                   move a session to another Mac: committed and pushed work only;
                                   the agent writes a handoff note, the new session starts with it
@@ -3530,6 +3616,7 @@ case "$cmd" in
   shell)    cmd_shell "$@" ;;
   kill|stop) cmd_kill "$@" ;;
   rename)   cmd_rename "$@" ;;
+  reload)   cmd_reload "$@" ;;
   move|mv)  cmd_move "$@" ;;
   new|n)    cmd_new "$@" ;;
   projects|p) cmd_projects "$@" ;;

@@ -144,6 +144,14 @@ struct ContentView: View {
                     }
                 }
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
+            } else if let n = model.actionNote {
+                HStack(alignment: .top, spacing: 8) {
+                    Text(n).font(.caption).foregroundStyle(.secondary).lineLimit(6).textSelection(.enabled)
+                    Spacer()
+                    Button { model.actionNote = nil } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Dismiss")
+                }
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
             }
         }
     }
@@ -189,7 +197,23 @@ struct SessionMenu: View {
         Divider()
         Button("Rename…") { model.renaming = session }
             .disabled(session.worktree || model.busy[session.id] != nil)
+        ReloadItems(session: session)
         Button("End Session…") { model.confirmEnd = session }
+    }
+}
+
+/// Typed into the agent by fleet (Claude Code will not take /reload-plugins
+/// over Remote Control); between turns only, fleet says when it skipped.
+struct ReloadItems: View {
+    @EnvironmentObject var model: FleetModel
+    let session: Session?
+    var body: some View {
+        Button("Reload Plugins") { model.reload(session) }
+            .disabled(session == nil || model.busy[session?.id ?? ""] != nil)
+            .help("Types /reload-plugins into the agent when its turn is over")
+        Button("Reconnect MCP Servers") { model.reload(session, mcp: "all") }
+            .disabled(session == nil || model.busy[session?.id ?? ""] != nil)
+            .help("Types /mcp reconnect all into the agent when its turn is over")
     }
 }
 
@@ -202,6 +226,9 @@ struct HostMenu: View {
         Button("New Session…") { model.newSessionOn = NewSessionTarget(host: host) }.disabled(down)
         Button("Shell") { model.shell(on: host) }.disabled(down)
         if !model.isSelf(host) { Button("Screen Sharing") { model.screenShare(host) }.disabled(down) }
+        Divider()
+        Button("Reload Plugins in All Sessions") { model.reload(nil, hosts: [host]) }.disabled(down)
+        Button("Reconnect MCP Servers in All Sessions") { model.reload(nil, hosts: [host], mcp: "all") }.disabled(down)
         Divider()
         Button("Run Doctor") { model.runDoctor(on: host) }
         Button("Update Fleet…") { model.updateFleet(on: host) }.disabled(down)
