@@ -1444,7 +1444,9 @@ cmd_move() {
     need fzf
     line=$(printf '%s' "$tj" | jq -r '.targets[] | select(.ok) | [.host, .project] | @tsv')
     [ -n "$line" ] || die "no other Mac can take $sess:$(printf '%s' "$tj" | jq -r '.targets[] | "\n  \(.host): \(.why)"')"
-    line=$(printf '%s\n' "$line" | fzf --select-1 --exit-0 --height=40% --reverse --header="move $sess from $src to") || return 1
+    # One target: no menu (fzf 0.74 needs /dev/tty even for --select-1).
+    [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] \
+      || line=$(printf '%s\n' "$line" | fzf --select-1 --exit-0 --height=40% --reverse --header="move $sess from $src to") || return 1
     [ -n "$line" ] || return 1
     target=$(printf '%s' "$line" | cut -f1)
   fi
@@ -2376,14 +2378,20 @@ cmd_new() {
   # Display columns padded by hand and separated by two spaces (tabs would not
   # line up in fzf); the delimiter splits on 2+ spaces or a tab, so --nth=1
   # matches the project name only. Raw fields ride along hidden after a tab.
-  sel=$(printf '%s\n' "$list" \
-    | while IFS=$'\t' read -r project kind a; do
-        printf '%s  %s  %s\t%s\t%s\n' "$(pad "$project" 28)" "$(pad "$kind" 9)" \
-          "$([ "$a" = yes ] && printf 'claude' || printf '%s' "$DIM-$RESET")" "$project" "$kind"
-      done \
-    | fzf --ansi --delimiter='[ ]{2,}|\t' --nth=1 --with-nth=1..3 --query="${pattern//\*/}" \
-          --select-1 --exit-0 --height=40% --reverse \
-          --header="$(pad "project on $host" 28)  $(pad layout 9)  claude   (plain = works directly in the repo; worktrees = fleet convert done; dir = not a repo yet)") || return 1
+  # fzf 0.74 opens /dev/tty before --select-1 applies, so a choice already
+  # made (--no-attach narrowed the list to one exact name) skips it.
+  if [ "$noattach" = 1 ]; then
+    sel="-"$'\t'$(printf '%s\n' "$list" | head -1 | cut -f1,2)   # the display column is never read
+  else
+    sel=$(printf '%s\n' "$list" \
+      | while IFS=$'\t' read -r project kind a; do
+          printf '%s  %s  %s\t%s\t%s\n' "$(pad "$project" 28)" "$(pad "$kind" 9)" \
+            "$([ "$a" = yes ] && printf 'claude' || printf '%s' "$DIM-$RESET")" "$project" "$kind"
+        done \
+      | fzf --ansi --delimiter='[ ]{2,}|\t' --nth=1 --with-nth=1..3 --query="${pattern//\*/}" \
+            --select-1 --exit-0 --height=40% --reverse \
+            --header="$(pad "project on $host" 28)  $(pad layout 9)  claude   (plain = works directly in the repo; worktrees = fleet convert done; dir = not a repo yet)") || return 1
+  fi
   [ -n "$sel" ] || return 1
   IFS=$'\t' read -r _ project kind <<< "$sel"
   if [ -n "$resume" ]; then
